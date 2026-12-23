@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Fake `aws` for tests. Keeps state in $FAKE_STATE. $FAKE_MODE: expired | denied-versions. $FAKE_LOG records every argv."""
+import json, os, sys
+
+argv = sys.argv[1:]
+log = os.environ.get("FAKE_LOG")
+if log:
+    with open(log, "a") as f:
+        f.write(json.dumps(argv) + "\n")
+mode = os.environ.get("FAKE_MODE", "")
+SP = os.environ.get("FAKE_STATE", "/tmp/fakeaws-state.json")
+
+
+def fail(msg, code=254):
+    sys.stderr.write(msg + "\n")
+    sys.exit(code)
+
+
+def load():
+    if os.path.exists(SP):
+        return json.load(open(SP))
+    return {"cluster": {"name": "demo", "version": "1.31", "status": "ACTIVE", "arn": "arn:aws:eks:ap-south-1:111111111111:cluster/demo",
+                        "upgradePolicy": {"supportType": "EXTENDED"}},
+            "addons": {"vpc-cni": "v1.19.0-eksbuild.1", "coredns": "v1.11.3-eksbuild.2", "kube-proxy": "v1.31.0-eksbuild.1"},
+            "ng": {"ng-a": {"version": "1.31", "amiType": "AL2023_x86_64_STANDARD"}, "ng-custom": {"version": "1.31", "amiType": "CUSTOM"}},
+            "updates": {}, "n": 0}
+
+
+def save(s):
+    json.dump(s, open(SP, "w"))
+
+
+def flags(a):
+    d, i = {}, 0
+    while i < len(a):
+        if a[i].startswith("--"):
+            d[a[i][2:]] = a[i + 1] if i + 1 < len(a) and not a[i + 1].startswith("--") else True
+            i += 2 if d[a[i][2:]] is not True else 1
+        else:
+            i += 1
+    return d
+
+
+if argv[:2] == ["configure", "list-profiles"]:
+    print(os.environ.get("FAKE_PROFILES", "dev\nprod"))
+    sys.exit(0)
+if argv[:2] == ["configure", "get"]:
+    print("ap-south-1")
+    sys.exit(0)
+if mode == "expired":
+    fail("An error occurred (ExpiredToken) when calling the GetCallerIdentity operation: The security token included in the request is expired", 255)
+svc, cmd, f = argv[0], argv[1], flags(argv[2:])
+s = load()
+c = s["cluster"]
+name = f.get("name") or f.get("cluster-name")
+if svc == "sts":
+    arn = os.environ.get("FAKE_ARN", "arn:aws:sts::111111111111:assumed-role/Platform/alice")
+    print(json.dumps({"UserId": "X", "Account": "111111111111", "Arn": arn}))
+    sys.exit(0)
+if cmd == "describe-cluster-versions":
+    if mode == "denied-versions":
+        fail("An error occurred (AccessDeniedException) when calling the DescribeClusterVersions operation: not authorized")
+    print(json.dumps({"clusterVersions": [
+        {"clusterVersion": "1.30", "clusterType": "eks", "versionStatus": "EXTENDED_SUPPORT", "endOfExtendedSupportDate": "2026-07-23T00:00:00+00:00"},
+        {"clusterVersion": "1.31", "clusterType": "eks", "versionStatus": "EXTENDED_SUPPORT", "endOfExtendedSupportDate": "2026-11-26T00:00:00+00:00"},
+        {"clusterVersion": "1.32", "clusterType": "eks", "versionStatus": "STANDARD_SUPPORT", "endOfStandardSupportDate": "2026-03-23T00:00:00+00:00"},
+        {"clusterVersion": "1.33", "clusterType": "eks", "versionStatus": "STANDARD_SUPPORT", "endOfStandardSupportDate": "2026-07-29T00:00:00+00:00"},
+        {"clusterVersion": "1.29", "clusterType": "eks", "versionStatus": "UNSUPPORTED"}]}))
+    sys.exit(0)
+if cmd == "describe-addon-versions":
+    m = int(f["kubernetes-version"].split(".")[1]) if "kubernetes-version" in f else None
+    ks = [f"1.{k}" for k in range(30, 35)]
+    def avs(n):
+        out = []
+        for k in range(30, 35):
+            v = {"vpc-cni": f"v1.{k - 11}.0-eksbuild.1", "coredns": f"v1.11.{k - 28}-eksbuild.2", "kube-proxy": f"v1.{k}.0-eksbuild.1"}.get(n, "v1.0.0-eksbuild.1")
+            out.append({"addonVersion": v, "compatibilities": [{"clusterVersion": f"1.{k}", "defaultVersion": True}]})
+        return out
+    n = f["addon-name"]
+    print(json.dumps({"addons": [{"addonName": n, "addonVersions": [a for a in avs(n) if m is None or a["compatibilities"][0]["clusterVersion"] == f"1.{m}"]}]}))
+    sys.exit(0)
+if cmd == "describe-cluster":
+    if name != c["name"]:
+        fail(f"An error occurred (ResourceNotFoundException) when calling the DescribeCluster operation: No cluster found for name: {name}.")
+    print(json.dumps({"cluster": c}))
+elif cmd == "list-addons":
+    print(json.dumps({"addons": list(s["addons"])}))
+elif cmd == "describe-addon":
+    print(json.dumps({"addon": {"addonName": f["addon-name"], "addonVersion": s["addons"][f["addon-name"]], "status": "ACTIVE"}}))
+elif cmd == "list-nodegroups":
+    print(json.dumps({"nodegroups": list(s["ng"])}))
+elif cmd == "describe-nodegroup":
+    g = s["ng"][f["nodegroup-name"]]
+    print(json.dumps({"nodegroup": {"nodegroupName": f["nodegroup-name"], "version": g["version"], "amiType": g["amiType"], "status": "ACTIVE"}}))
+elif cmd == "list-insights":
+    flt = json.loads(f["filter"])
+    assert flt["categories"] == ["UPGRADE_READINESS"] and flt["kubernetesVersions"], flt
+    print(json.dumps({"insights": [
+        {"id": "i1", "name": "Deprecated APIs removed in v" + flt["kubernetesVersions"][0], "insightStatus": {"status": "PASSING", "reason": "No deprecated API usage"}},
+        {"id": "i2", "name": "Kubelet version skew", "insightStatus": {"status": "WARNING", "reason": "ng-custom is behind"}}]}))
+elif cmd == "describe-insight":
+    print(json.dumps({"insight": {"id": f["id"], "recommendation": "Update the node group."}}))
+elif cmd in ("update-cluster-version", "update-addon", "update-nodegroup-version"):
+    s["n"] += 1
+    uid = f"u{s['n']}"
+    s["updates"][uid] = {"polls": 0, "cmd": cmd, "f": f}
+    save(s)
+    print(json.dumps({"update": {"id": uid, "status": "InProgress"}}))
+    sys.exit(0)
+elif cmd == "describe-update":
+    u = s["updates"][f["update-id"]]
+    u["polls"] += 1
+    status = "InProgress"
+    if u["polls"] >= 2:
+        status = "Successful"
+        if os.environ.get("FAKE_FAIL") == u["cmd"]:
+            status = "Failed"
+        elif not u.get("applied"):
+            u["applied"] = True
+            if u["cmd"] == "update-cluster-version":
+                c["version"] = u["f"]["kubernetes-version"]
+            elif u["cmd"] == "update-addon":
+                s["addons"][u["f"]["addon-name"]] = u["f"]["addon-version"]
+            else:
+                s["ng"][u["f"]["nodegroup-name"]]["version"] = u["f"]["kubernetes-version"]
+    save(s)
+    out = {"update": {"id": f["update-id"], "status": status, "errors": [{"errorCode": "NodeCreationFailure", "errorMessage": "simulated"}] if status == "Failed" else []}}
+    print(json.dumps(out))
+    sys.exit(0)
+elif cmd == "update-kubeconfig":
+    open(f["kubeconfig"], "w").write("apiVersion: v1\nkind: Config\n")
+    print(json.dumps({}))
+else:
+    fail(f"fake aws: unsupported command {svc} {cmd}")
+save(s)

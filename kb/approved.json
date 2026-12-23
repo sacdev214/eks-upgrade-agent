@@ -1,0 +1,16 @@
+[
+  {
+    "id": "seed0001",
+    "applies_to": "*",
+    "severity": "warn",
+    "message": "SEED EXAMPLE (verify before trusting): confirm the Kubernetes release notes for the target version were read by the platform owner.",
+    "source": "seed"
+  },
+  {
+    "id": "seed0002",
+    "applies_to": "*",
+    "severity": "warn",
+    "message": "SEED EXAMPLE: confirm third-party controllers (ingress, cert-manager, autoscaler, service mesh) list support for the target version.",
+    "source": "seed"
+  }
+]

@@ -1,0 +1,8 @@
+audit/
+reports/
+snapshots/
+kb/insight_history/
+__pycache__/
+*.pyc
+*.webm
+*.mp4

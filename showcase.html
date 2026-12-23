@@ -1,0 +1,465 @@
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>EKS Upgrade Agent</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one working column. Connect, versions, pipeline, approval, pre-check summary, upgrade progress, post-check, activity. */
+:root{
+  --bg:#f4f7f8;--surface:#ffffff;--fg:#13222a;--mut:#58707a;--line:#d6e0e4;
+  --accent:#0a6c8a;--accent-fg:#ffffff;--ok:#1b7a3d;--warn:#8f5f00;--bad:#c4281c;
+  --okbg:#e2f3e7;--warnbg:#fbefd2;--badbg:#fbe3df;--code:#edf2f4;
+  --c-you:#0a6c8a;--c-engine:#5b6b86;--c-guard:#8a4fb5;--c-aws:#c25e00;
+  --sans:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif;--mono:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0d161b;--surface:#14212a;--fg:#e2edf1;--mut:#8ba3ad;--line:#25363f;
+  --accent:#4cb8d6;--accent-fg:#04202a;--ok:#52c27a;--warn:#e0b04a;--bad:#ff7b6e;
+  --okbg:#13301d;--warnbg:#352a0d;--badbg:#3a1714;--code:#0f1b21;
+  --c-you:#4cb8d6;--c-engine:#9fb0cc;--c-guard:#c39af0;--c-aws:#f0a14d;color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0d161b;--surface:#14212a;--fg:#e2edf1;--mut:#8ba3ad;--line:#25363f;
+  --accent:#4cb8d6;--accent-fg:#04202a;--ok:#52c27a;--warn:#e0b04a;--bad:#ff7b6e;
+  --okbg:#13301d;--warnbg:#352a0d;--badbg:#3a1714;--code:#0f1b21;
+  --c-you:#4cb8d6;--c-engine:#9fb0cc;--c-guard:#c39af0;--c-aws:#f0a14d;color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:14px;line-height:1.5;padding-block:20px 56px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1040px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+h1{font-size:22px;margin:0;font-weight:600;letter-spacing:-.01em}
+.sub{margin:2px 0 0;color:var(--mut)}
+.tag{display:inline-block;font:500 11px var(--mono);padding:2px 7px;border-radius:4px;background:var(--code);color:var(--mut);margin-left:8px;vertical-align:3px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px;min-width:0}
+h2{font:600 11px var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin:0 0 10px}
+h3{font:600 13px var(--sans);margin:16px 0 6px}
+.mut{color:var(--mut)}
+label{max-width:100%;display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--mut)}
+input,select{max-width:100%;font:14px var(--sans);padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);min-width:0}
+input:focus-visible,select:focus-visible,button:focus-visible,a.btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button,a.btn{font:500 14px var(--sans);padding:8px 16px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);cursor:pointer;text-decoration:none;display:inline-block}
+button.ghost,a.btn.ghost{background:transparent;color:var(--fg);border-color:var(--line)}
+button.danger{background:var(--bad);border-color:var(--bad);color:#fff}
+button.sm,a.btn.sm{padding:4px 10px;font-size:12px}
+button:disabled,select:disabled{opacity:.5;cursor:not-allowed}
+.form{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.sep{height:1px;background:var(--line);margin:12px 0}
+.note{color:var(--mut);font-size:12px;margin:8px 0 0}
+.err{color:var(--bad);font-size:13px;margin-top:6px}
+.vlist{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:5px}
+.vlist li{display:flex;gap:8px;align-items:baseline;min-width:0}
+.vlist .txt{overflow-wrap:anywhere}
+.dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--line);display:inline-block;transform:translateY(-1px)}
+.dot.run{background:var(--accent);animation:pulse 1.1s ease-in-out infinite}
+.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.dot.wait{background:var(--warn)}
+@keyframes pulse{50%{opacity:.25}}
+@media(prefers-reduced-motion:reduce){.dot.run{animation:none}}
+.callout{border:1px solid var(--warn);background:var(--warnbg);border-radius:6px;padding:10px 12px;margin-top:10px}
+.callout.info{border-color:var(--line);background:var(--code)}
+.callout p{margin:0 0 8px}.callout p:last-child{margin:0}
+.callout .plan{font:500 13px var(--mono)}
+.pipe{display:flex;flex-wrap:wrap;gap:8px}
+.stage{flex:1 1 150px;min-width:0;border:1px solid var(--line);border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:2px}
+.stage b{font:500 12px var(--mono);letter-spacing:.02em}
+.stage .lab{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--mut)}
+.stage.s-running,.stage.s-starting{border-color:var(--accent)}.stage.s-running .lab,.stage.s-starting .lab{color:var(--accent)}
+.stage.s-approved,.stage.s-completed{background:var(--okbg);border-color:transparent}.stage.s-approved .lab,.stage.s-completed .lab{color:var(--ok)}
+.stage.s-waiting_approval{border-color:var(--warn);background:var(--warnbg)}.stage.s-waiting_approval .lab{color:var(--warn)}
+.stage.s-rejected,.stage.s-failed,.stage.s-stopped{background:var(--badbg);border-color:transparent}.stage.s-rejected .lab,.stage.s-failed .lab,.stage.s-stopped .lab{color:var(--bad)}
+.stage.s-queued,.stage.s-skipped{opacity:.6}.stage.s-skipped{border-style:dashed}
+.stats{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin-top:10px;align-items:center}
+.stats b{color:var(--fg)}
+.gate{border:2px solid var(--warn)}
+.gate ul{margin:6px 0 10px;padding-left:18px}.gate li{margin:2px 0}
+.gate .row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.facts{display:flex;flex-wrap:wrap;gap:8px 18px;margin-bottom:4px;align-items:center}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{font:600 11px var(--sans);color:var(--mut);text-align:left;padding:4px 8px 6px;letter-spacing:.04em;white-space:nowrap}
+td{padding:6px 8px;border-top:1px solid var(--line);vertical-align:top}
+td.m{font-family:var(--mono);font-size:12px;white-space:nowrap}
+td .k{display:block;font-size:11px;color:var(--mut);overflow-wrap:anywhere}
+tr.hl td{background:var(--warnbg)}
+.pill{font:500 11px var(--mono);padding:2px 7px;border-radius:10px;white-space:nowrap;display:inline-block}
+.PASSING,.NO,.PASS,.done,.approved{background:var(--okbg);color:var(--ok)}
+.WARNING,.YES,.WARN,.running,.manual{background:var(--warnbg);color:var(--warn)}
+.ERROR,.FAIL,.failed{background:var(--badbg);color:var(--bad)}
+.UNKNOWN,.SKIPPED,.pending,.skipped{background:var(--code);color:var(--mut)}
+.chg{font:500 11px var(--mono);color:var(--warn)}
+.banner{border-radius:6px;padding:10px 12px;border:1px solid var(--line);display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.banner.good{background:var(--okbg);border-color:transparent}.banner.bad{background:var(--badbg);border-color:transparent}.banner.warn{background:var(--warnbg);border-color:transparent}
+.banner .msg{min-width:0;overflow-wrap:anywhere}
+.feedbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.chip{font:500 12px var(--sans);padding:3px 10px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--fg)}
+.chip[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.feed{height:300px;overflow:auto;font-size:12px}
+.fr{display:grid;grid-template-columns:58px 52px minmax(0,1fr);gap:8px;padding:3px 0;border-top:1px solid var(--line);align-items:baseline}
+.fr .t{font:11px var(--mono);color:var(--mut)}
+.fr .kc{font:600 10px var(--mono);letter-spacing:.04em;text-align:center;border-radius:4px;padding:1px 0;border:1px solid currentColor}
+.k-YOU .kc{color:var(--c-you)}.k-ENGINE .kc{color:var(--c-engine)}.k-GUARD .kc{color:var(--c-guard)}.k-AWS .kc{color:var(--c-aws)}
+.fr .msg{overflow-wrap:anywhere;min-width:0}.fr.fail .msg,.fr.blocked .msg{color:var(--bad)}.fr.warn .msg{color:var(--warn)}
+.fr small{display:block;color:var(--mut);font-size:11px}
+.demo{border:1px dashed var(--accent);border-radius:8px;padding:10px 12px;margin-bottom:14px;max-width:1040px;margin-inline:auto}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-start;justify-content:center;padding:24px 16px;overflow:auto;z-index:20}
+.sheet{background:var(--surface);border:1px solid var(--line);border-radius:8px;max-width:760px;width:100%;padding:12px}.sheet .bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.sheet .bar .mut{flex:1 1 200px;font-size:12px}
+.paper{background:#fff;color:#111;padding:28px;border-radius:4px;font-family:Helvetica,Arial,sans-serif;font-size:12px}.paper h4{margin:0 0 4px;font-size:20px}.paper h5{margin:16px 0 6px;font-size:13px;border-bottom:1px solid #ccc;padding-bottom:3px}.paper table{font-size:11px}.paper th{color:#555}.paper td{border-top:1px solid #ddd}.paper .t{overflow-x:auto}
+</style>
+<div class="demo"><b>Demo mode.</b> This page is a simulation of the real tool, with sample data. Nothing here talks to AWS. Try profile <code>dev-profile</code>, cluster <code>stage-eks-01</code>. Also try <code>expired-sso</code> or a wrong cluster name.</div>
+<div class="wrap">
+<header>
+  <h1>EKS Upgrade Agent <span class="tag" id="modeTag"></span></h1>
+  <p class="sub">Check an EKS cluster, then upgrade it one version at a time with a person approving each stage.</p>
+</header>
+
+<section class="panel">
+  <h2>1 · Connect with your AWS profile</h2>
+  <div class="form">
+    <label>AWS profile<input id="profile" list="profiles" size="18" autocomplete="off" placeholder="my-profile"><datalist id="profiles"></datalist></label>
+    <label>Cluster name<input id="cluster" size="18" autocomplete="off" placeholder="my-cluster"></label>
+    <label>Region<input id="region" size="12" autocomplete="off" placeholder="ap-south-1"></label>
+    <button id="validate">Validate</button>
+  </div>
+  <p class="note" id="profNote">Profiles are read from your local AWS configuration. If your session has expired, run <code>aws sso login --profile NAME</code> in your terminal, then validate again.</p>
+  <ul class="vlist" id="vlist"></ul>
+</section>
+
+<section class="panel" id="verPanel" hidden>
+  <h2>2 · Choose the target version</h2>
+  <div class="facts" id="cfacts"></div>
+  <div class="form" style="margin-top:8px">
+    <label>Target version<select id="target"></select></label>
+    <button id="run">Run pre-check</button>
+  </div>
+  <div id="hold"></div>
+  <p class="note">The list shows every version EKS offers today. EKS clusters are upgraded one minor version at a time, so a later version is done in steps.</p>
+</section>
+
+<section class="panel" id="pipePanel" hidden>
+  <h2>3 · Pipeline</h2>
+  <div class="pipe" id="pipe"></div>
+  <div class="stats"><span>Status: <b id="status"></b></span><span>AWS calls: <b id="calls">0</b></span><span>Write calls: <b id="writes">0</b></span><span class="mut">Write calls only start after you approve the upgrade.</span><button class="ghost sm" id="stop" hidden>Stop after this step</button></div>
+</section>
+
+<div id="gateSlot"></div>
+<div id="outcome"></div>
+
+<section class="panel" id="summaryPanel" hidden>
+  <h2>Pre-check summary <a class="btn sm" id="pdf" href="#"  style="float:right;text-transform:none;letter-spacing:0">Export PDF</a></h2>
+  <div class="facts" id="facts"></div>
+  <h3>Components</h3>
+  <div class="tw"><table><thead><tr><th>Component</th><th>Current version</th><th>Target version</th><th>Behind</th><th>Upgrade needed</th></tr></thead><tbody id="comps"></tbody></table></div>
+  <h3>EKS Upgrade Insights for the target version</h3>
+  <div class="tw"><table><thead><tr><th>Insight</th><th>Status</th><th>What it found</th><th>Since last run</th></tr></thead><tbody id="ins"></tbody></table></div>
+  <div id="notes"></div>
+</section>
+
+<section class="panel" id="stepsPanel" hidden>
+  <h2>Upgrade progress</h2>
+  <div class="tw"><table><thead><tr><th>Stage</th><th>Component</th><th>From</th><th>To</th><th>Result</th><th>Time</th></tr></thead><tbody id="steps"></tbody></table></div>
+  <p class="note" id="snap"></p>
+</section>
+
+<section class="panel" id="postPanel" hidden>
+  <h2>Post-check</h2>
+  <div class="tw"><table><thead><tr><th>Check</th><th>Result</th><th>Detail</th></tr></thead><tbody id="post"></tbody></table></div>
+</section>
+
+<section class="panel">
+  <h2>Activity <span style="float:right;text-transform:none;letter-spacing:0"><button class="ghost sm" id="audit">Verify audit log</button> <span id="audres" class="mut"></span></span></h2>
+  <div class="feedbar"><span class="mut">Show:</span>
+    <button class="chip" data-f="ALL" aria-pressed="true">All</button><button class="chip" data-f="YOU" aria-pressed="false">You</button>
+    <button class="chip" data-f="ENGINE" aria-pressed="false">Engine</button><button class="chip" data-f="GUARD" aria-pressed="false">Guardrail</button><button class="chip" data-f="AWS" aria-pressed="false">AWS</button>
+  </div>
+  <div class="feed" id="feed"></div>
+</section>
+</div>
+
+<script>
+/* In-page simulator that answers the same /api/* calls as ui/server.py, so the demo page is the real UI. */
+(function(){
+const SPEED = window.__SPEED || 1, sleep = ms => new Promise(r => setTimeout(r, ms / SPEED));
+const VERS = [["1.30","extended","2026-11-26"],["1.31","extended","2026-11-26"],["1.32","extended","2027-03-23"],["1.33","standard","2026-07-29"],["1.34","standard","2026-12-02"],["1.35","standard","2027-03-27"]];
+const STAGES = ["PRE-CHECK","CONTROL PLANE","ADD-ONS","NODE GROUPS","POST-CHECK"];
+const LAB = {queued:"Queued",starting:"Starting",running:"Running",completed:"Completed",waiting_approval:"Waiting for approval",approved:"Approved",rejected:"Rejected",failed:"Failed",skipped:"Not needed",stopped:"Stopped"};
+const W = {ver:"1.30", addons:{"vpc-cni":"v1.18.3-eksbuild.1","coredns":"v1.11.1-eksbuild.9","kube-proxy":"v1.30.0-eksbuild.2","aws-ebs-csi-driver":"v1.35.0-eksbuild.1"}, ng:{"ng-system":"1.30","ng-workers":"1.30","ng-legacy":"1.27"}, prev:null};
+const ADD = m => ({"vpc-cni":`v1.${m-11}.0-eksbuild.1`,"coredns":`v1.11.${m-28}-eksbuild.2`,"kube-proxy":`v1.${m}.0-eksbuild.1`,"aws-ebs-csi-driver":`v1.${m+7}.0-eksbuild.1`});
+const mi = v => +v.split(".")[1];
+let st, calls, writes, stopFlag, pend = null, busy = false, first = true;
+function fresh(){ st = {user:"demo.user", status:"idle", outcome:"", validation:{state:"idle",steps:[]}, events:[], gate:null, stages:STAGES.map(n=>({name:n,state:"queued"})), components:[], insights:[], summary:null, steps:[], postcheck:[], approvals:[], notes:[], continue_to:null, snapshot:null}; calls = writes = 0; stopFlag = false; }
+fresh();
+const now = () => new Date().toTimeString().slice(0,8);
+const ev = (level,msg,kind="ENGINE",detail="") => st.events.push({t:now(),level,kind,msg,detail});
+async function aws(cmd, ms=500, write=false){ calls++; if (write) writes++; await sleep(ms); st.events.push({t:now(),level:"ok",kind:"AWS",msg:"aws "+cmd+" --profile "+(st.p||""),detail:`OK · ${ms} ms · ${write?"WRITE":"read-only"}`}); }
+const setStage = (n,s) => st.stages.find(x=>x.name===n).state = s;
+async function gate(g){
+  st.gate = g; setStage(g.stage,"waiting_approval"); ev("warn",`Waiting for a person at gate ${g.id}: ${g.title}`);
+  const d = await new Promise(r => pend = r); st.gate = null; pend = null;
+  if (g.confirm_name && d.confirm !== g.confirm_name) { ev("fail","Cluster name did not match. Gate stays closed.","GUARD"); return gate({...g, error:"The name you typed does not match."}); }
+  ev(d.approved?"ok":"warn",`${st.user} ${d.approved?"approved":"rejected"} gate ${g.id}`,"YOU");
+  st.approvals.push({gate:g.id,title:g.title,approved:d.approved,by:st.user});
+  return d.approved;
+}
+async function validate({profile,cluster,region}){
+  busy = true; fresh(); st.p = profile; first = first && true;
+  const names = ["AWS profile found","Signed in","Account and identity allowed","Cluster exists","Available versions loaded"];
+  st.validation = {state:"checking",message:"",steps:names.map(n=>({name:n,state:"pending",detail:""}))};
+  const S = (i,s,d="") => st.validation.steps[i] = {name:names[i],state:s,detail:d};
+  ev("info",`Validate: profile '${profile}', cluster '${cluster}', region ${region}`,"YOU");
+  S(0,"run"); await sleep(500);
+  if (profile !== "dev-profile" && profile !== "expired-sso") { S(0,"bad"); st.validation.state="failed"; st.validation.message=`AWS profile '${profile}' was not found on this machine. List yours with: aws configure list-profiles`; ev("fail",st.validation.message,"GUARD"); busy=false; return; }
+  S(0,"ok","found"); S(1,"run"); await aws("sts get-caller-identity",600);
+  if (profile === "expired-sso") { S(1,"bad"); st.validation.state="failed"; st.validation.message="Your AWS session has expired. Run: aws sso login --profile expired-sso, then validate again."; ev("fail",st.validation.message); busy=false; return; }
+  const arn = "arn:aws:sts::111111111111:assumed-role/PlatformEngineer/demo.user";
+  S(1,"ok",arn); S(2,"run"); await sleep(400); S(2,"ok","account 111111111111, role-session (no account allow-list set in policy.json)");
+  ev("ok",`Signed in as ${arn} (account 111111111111)`,"GUARD");
+  S(3,"run"); await aws(`eks describe-cluster --name ${cluster}`,600);
+  if (cluster !== "stage-eks-01") { S(3,"bad"); st.validation.state="failed"; st.validation.message=`Cluster '${cluster}' was not found in account 111111111111, region ${region}. Check the profile, name and region.`; ev("fail",st.validation.message,"GUARD"); busy=false; return; }
+  S(3,"ok",`version ${W.ver} · ACTIVE · extended support`); S(4,"run"); await aws("eks describe-cluster-versions",700);
+  const cur = mi(W.ver), opts = [{version:W.ver,role:"current",status:"",label:`${W.ver} (current): align add-ons and node groups only`}];
+  VERS.filter(v=>mi(v[0])>cur).forEach((v,i)=>opts.push({version:v[0],role:i===0?"next":"later",status:v[1],label:`${v[0]} · ${v[1]} support until ${v[2]}${i===0?" · next step":" · needs earlier steps first"}`}));
+  S(4,"ok",`${opts.length-1} newer version(s) available`);
+  st.validation.state = "ok"; st.validation.message = `Cluster found on ${W.ver}`; st.validation.identity = arn;
+  st.validation.cluster = {name:cluster,version:W.ver,status:"ACTIVE",support:"extended"}; st.validation.options = opts;
+  ev("ok",`Cluster is on ${W.ver} (ACTIVE). ${opts.length-1} newer version(s) offered by EKS.`); busy = false;
+}
+const beh = (a,b) => { if (a===b) return "up to date"; const x=a.replace(/^v/,"").split(/[.-]/), y=b.replace(/^v/,"").split(/[.-]/); return a.startsWith("v") ? (x[1]!==y[1] ? (+y[1]-+x[1])+" minor" : "2 patch") : (mi(b)-mi(a))+" minor"; };
+async function run({target, final_target}){
+  busy = true; const cur = W.ver, t = target, tm = mi(t);
+  const mode = t === cur ? "align" : "upgrade"; st.status = "running"; st.target = t; st.continue_to = null; st.outcome = "";
+  st.stages = STAGES.map(n=>({name:n,state:"queued"})); st.steps = []; st.events.push(); st.approvals = []; st.postcheck = []; st.summary = null; st.snapshot = null; st.notes = [];
+  ev("info",`Run requested: ${cur} to ${t} (${mode})`,"YOU");
+  ev("ok",`Guardrail: one minor step (${cur} to ${t}). Writes are blocked until you approve the upgrade.`,"GUARD");
+  setStage("PRE-CHECK","starting"); await sleep(500); setStage("PRE-CHECK","running"); ev("info","Pre-check started. Reading add-ons, node groups and EKS Upgrade Insights. Nothing is changed.");
+  await aws("eks describe-addon-versions (per add-on)",800); await aws("eks list-nodegroups / describe-nodegroup",600);
+  const tg = ADD(tm), comps = [{name:"Control plane",kind:"control plane",current:cur,target:t}];
+  Object.entries(W.addons).forEach(([n,v])=>comps.push({name:n,kind:"add-on",current:v,target:n==="eks-pod-identity-agent"?v:tg[n]}));
+  comps.push({name:"eks-pod-identity-agent",kind:"add-on",current:"v1.3.4-eksbuild.1",target:"v1.3.4-eksbuild.1"});
+  Object.entries(W.ng).forEach(([n,v])=>comps.push({name:n,kind:"node group",current:v,target:t}));
+  comps.forEach(c=>{ c.upgrade = c.current!==c.target; c.behind = beh(c.current,c.target); c.note = c.name==="ng-legacy"?"custom AMI is not managed here, node replacement is yours":""; c.has_target = true; });
+  st.components = comps;
+  await aws(`eks list-insights --cluster-name stage-eks-01 (target ${t})`,900);
+  const skewBad = Object.values(W.ng).some(v => tm - mi(v) > 3);
+  const rows = [{name:`Deprecated APIs removed in Kubernetes v${t}`,status:"PASSING",reason:"No deprecated API calls seen in the audit window",rec:""},
+    skewBad ? {name:"Kubelet version skew",status:"ERROR",reason:`Node group ng-legacy runs 1.27, which is ${tm-27} minor versions behind ${t}. The supported skew is 3.`,rec:"Upgrade or replace ng-legacy before upgrading the control plane."} : {name:"Kubelet version skew",status:"PASSING",reason:"All node groups are within the supported skew",rec:""},
+    {name:"kube-proxy version skew",status:"PASSING",reason:"kube-proxy matches the control plane minor version",rec:""},
+    {name:"EKS add-on version compatibility",status:"WARNING",reason:"4 add-ons are older than the default version for "+t,rec:"Upgrade the listed add-ons after the control plane upgrade."},
+    {name:"Cluster health issues",status:"PASSING",reason:"No cluster health issues reported",rec:""}];
+  const prev = W.prev;
+  rows.forEach(r => { r.previous = prev ? (prev[r.name]||"not seen before") : null; r.changed = prev ? (prev[r.name] ? prev[r.name]!==r.status : false) : null; r.highlight = !!r.changed || r.status!=="PASSING"; });
+  W.prev = Object.fromEntries(rows.map(r=>[r.name,r.status])); st.insights = rows;
+  const counts = {}; rows.forEach(r=>counts[r.status]=(counts[r.status]||0)+1); const need = comps.filter(c=>c.upgrade).length;
+  st.summary = {need,total:comps.length,counts,changed:rows.filter(r=>r.changed).map(r=>r.name),first_run:!prev,from:cur,to:t};
+  st.notes = ["Only EKS add-ons and EKS managed node groups are covered. Self-managed nodes, Karpenter and Fargate are not.", "Demo data: this page is a simulation and talks to no AWS account."];
+  ev("ok",`Pre-check done: ${need} of ${comps.length} components need an upgrade; ${rows.filter(r=>r.status==="ERROR").length} Insight(s) report ERROR`);
+  setStage("PRE-CHECK","completed");
+  if (!await gate({id:"G1",stage:"PRE-CHECK",title:"Approve the pre-check",summary:`Review the pre-upgrade summary and Insights for ${cur} to ${t}.`,details:["Components that need an upgrade: "+need,"Insights with ERROR: "+rows.filter(r=>r.status==="ERROR").length,"The PDF report has the full list"],labels:{approve:"Approve pre-check",reject:"Reject"},error:""}))
+    { setStage("PRE-CHECK","rejected"); st.status="rejected"; st.outcome="Pre-check rejected. Nothing was changed."; busy=false; return; }
+  setStage("PRE-CHECK","approved");
+  if (!await gate({id:"G2",stage:"CONTROL PLANE",title:`Proceed with the upgrade to ${t}?`,summary:"Order: control plane, then add-ons, then node groups. Each of the last two asks again.",details:["A configuration snapshot is saved first. It covers EKS settings, not workloads or volumes.","EKS control plane upgrades cannot be reversed once they succeed.","Stop here is always allowed."],labels:{approve:"Start upgrade",reject:"Stop here"},confirm_name:"stage-eks-01",error:""}))
+    { setStage("CONTROL PLANE","skipped"); st.status="rejected"; st.outcome="Stopped before any change. No write call was made."; busy=false; return; }
+  st.snapshot = {path:"snapshots/stage-eks-01-pre-"+t+".json",addons:5,nodegroups:3}; await aws("eks describe-addon / describe-nodegroup (snapshot)",500);
+  const step = async (stage,name,from,to,cmd) => { const s={id:name,stage,name,from,to,state:"running",note:"",elapsed:0,started:Date.now()/1000}; st.steps.push(s); const t0=Date.now(); await aws(cmd,300,true); await sleep(1800); s.state="done"; s.elapsed=Math.round((Date.now()-t0)*SPEED/1000); };
+  setStage("CONTROL PLANE","running"); await step("CONTROL PLANE","Control plane",cur,t,`eks update-cluster-version --name stage-eks-01 --kubernetes-version ${t}`);
+  W.ver = t; setStage("CONTROL PLANE","completed");
+  const adds = comps.filter(c=>c.kind==="add-on"&&c.upgrade);
+  setStage("ADD-ONS","waiting_approval");
+  if (await gate({id:"G3",stage:"ADD-ONS",title:"Upgrade add-ons?",summary:`${adds.length} add-ons will move to the default version for ${t}, in this order.`,details:adds.map(a=>`${a.name}: ${a.current} to ${a.target}`).concat("Conflicts are never overwritten (--resolve-conflicts NONE)."),labels:{approve:"Upgrade add-ons",reject:"Skip add-ons"},error:""})) {
+    setStage("ADD-ONS","running"); for (const a of adds){ await step("ADD-ONS",a.name,a.current,a.target,`eks update-addon --addon-name ${a.name} --resolve-conflicts NONE`); W.addons[a.name]=a.target; } setStage("ADD-ONS","completed");
+  } else setStage("ADD-ONS","skipped");
+  const ngs = comps.filter(c=>c.kind==="node group"&&c.upgrade);
+  setStage("NODE GROUPS","waiting_approval");
+  if (await gate({id:"G4",stage:"NODE GROUPS",title:"Roll node groups?",summary:"Nodes are replaced one batch at a time and pods are drained.",details:ngs.map(n=>`${n.name}: ${n.current} to ${n.target}`),labels:{approve:"Roll node groups",reject:"Skip node groups"},error:""})) {
+    setStage("NODE GROUPS","running"); for (const n of ngs){ await step("NODE GROUPS",n.name,n.current,n.target,`eks update-nodegroup-version --nodegroup-name ${n.name}`); W.ng[n.name]=n.target; } setStage("NODE GROUPS","completed");
+  } else setStage("NODE GROUPS","skipped");
+  setStage("POST-CHECK","running"); await aws("eks describe-cluster / describe-addon / describe-nodegroup (post-check)",700);
+  st.postcheck = [{name:"Control plane",status:"PASS",detail:`${t} · ACTIVE`},{name:"Add-ons ACTIVE",status:"PASS",detail:"all ACTIVE"},{name:"Node groups ACTIVE on target version",status:"PASS",detail:"all ACTIVE"},{name:"Nodes Ready (kubectl)",status:"PASS",detail:"9 nodes Ready (simulated)"},{name:"Pods running (kubectl)",status:"PASS",detail:"no pods pending or failing (simulated)"}];
+  setStage("POST-CHECK","waiting_approval");
+  await gate({id:"G5",stage:"POST-CHECK",title:"Sign off",summary:`The cluster is on ${t}.`,details:["All post-checks passed"],labels:{approve:"Sign off",reject:"Do not sign off"},error:""});
+  setStage("POST-CHECK","approved"); st.status="done"; st.outcome="Upgrade completed and signed off";
+  const fin = final_target || t; if (mi(fin) > mi(t)) st.continue_to = {next:"1."+(mi(t)+1), final:fin};
+  ev("ok","Report saved: reports/stage-eks-01-upgrade-report.pdf and .md"); busy = false;
+}
+const real = window.fetch.bind(window);
+window.fetch = async (url, opt) => {
+  const j = o => ({json: async()=>o, status:200, ok:true});
+  const body = opt && opt.body ? JSON.parse(opt.body) : {};
+  if (url==="/api/state") return j({...st, calls, writes, config:{simulator:true,busy}});
+  if (url==="/api/profiles") return j({profiles:[{name:"dev-profile",region:"ap-south-1"},{name:"prod-profile",region:"ap-south-1"},{name:"expired-sso",region:"ap-south-1"}],simulator:true});
+  if (url==="/api/validate") { validate(body); return j({ok:true}); }
+  if (url==="/api/run") { run(body); return j({ok:true}); }
+  if (url==="/api/decide") { if (pend) pend({approved:body.approve,confirm:body.confirm,second:body.second}); return j({ok:true}); }
+  if (url==="/api/stop") return j({ok:true});
+  if (url==="/api/audit/verify") return j({ok:true,broken_at:null});
+  return real(url,opt);
+};
+})();
+
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const LABELS = {queued:"Queued",starting:"Starting",running:"Running",completed:"Completed",waiting_approval:"Waiting for approval",approved:"Approved",rejected:"Rejected",failed:"Failed",skipped:"Not needed",stopped:"Stopped"};
+const DOT = {queued:"",starting:"run",running:"run",completed:"ok",waiting_approval:"wait",approved:"ok",rejected:"bad",failed:"bad",skipped:"",stopped:"bad"};
+let S = {validation:{state:"idle",steps:[]},stages:[],events:[],gate:null,status:"idle"}, profiles = [], filter = "ALL", finalTarget = null, pendingSelect = null, shownGate = null, shownOpts = "", shownEvents = -1;
+
+async function api(path, body){
+  const r = await fetch(path, body ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : {});
+  return r.json();
+}
+const store = {get(k){try{return localStorage.getItem(k)||""}catch(e){return ""}}, set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+
+/* ------------------------------------------------------------- render */
+function renderValidation(){
+  const v = S.validation, steps = v.steps || [];
+  $("vlist").innerHTML = steps.map(s => `<li><span class="dot ${s.state==="ok"?"ok":s.state==="bad"?"bad":s.state==="run"?"run":""}"></span><span class="txt"><b>${esc(s.name)}</b>${s.detail?` <span class="mut">${esc(s.detail)}</span>`:""}</span></li>`).join("")
+    + (v.state === "failed" ? `<li><span class="txt err">${esc(v.message)}</span></li>` : "");
+  const busy = S.config && S.config.busy;
+  $("validate").disabled = !!busy;
+  $("verPanel").hidden = v.state !== "ok";
+  if (v.state !== "ok") return;
+  const c = v.cluster;
+  $("cfacts").innerHTML = `<span>Cluster <b>${esc(c.name)}</b></span><span>Current version <b>${esc(c.version)}</b></span><span>Status <b>${esc(c.status)}</b></span><span>Support <b>${esc(c.support)}</b></span><span class="mut">${esc(v.identity)}</span>`;
+  const key = v.options.map(o => o.version).join(",") + "|" + v.cluster.version;
+  if (key !== shownOpts) {
+    shownOpts = key;
+    $("target").innerHTML = v.options.map(o => `<option value="${esc(o.version)}">${esc(o.label)}</option>`).join("");
+    const first = v.options.find(o => o.role === "next") || v.options[0];
+    $("target").value = pendingSelect && v.options.some(o => o.version === pendingSelect) ? pendingSelect : first.version;
+    pendingSelect = null;
+  }
+  renderHold();
+  const running = S.status === "running";
+  $("target").disabled = running;
+  $("run").disabled = running || !!holdActive();
+}
+function opt(){ return (S.validation.options || []).find(o => o.version === $("target").value); }
+function holdActive(){ const o = opt(); return o && o.role === "later" && finalTarget !== o.version; }
+function renderHold(){
+  const o = opt(), v = S.validation, cur = v.cluster.version, next = (v.options.find(x => x.role === "next") || {}).version;
+  let h = "";
+  if (o && o.role === "later") {
+    const mi = x => +x.split(".")[1], plan = [cur];
+    for (let m = mi(cur) + 1; m <= mi(o.version); m++) plan.push(cur.split(".")[0] + "." + m);
+    h = `<div class="callout"><p><b>Hold on: go one version at a time.</b> Going from ${esc(cur)} straight to ${esc(o.version)} is not supported and not best practice. Each step needs its own pre-check and approvals.</p>
+      <p class="plan">${plan.map(esc).join(" &rarr; ")}</p>
+      ${finalTarget === o.version ? `<p>Plan accepted. This run covers <b>${esc(next)}</b>. You will be offered the next version when it finishes.</p>`
+        : next ? `<p><button id="startNext">Start with ${esc(next)}</button></p>` : `<p>EKS does not offer the next version for this cluster, so it cannot move forward.</p>`}</div>`;
+  } else if (o && o.role === "current") {
+    h = `<div class="callout info"><p>This does not upgrade the control plane. It brings add-ons and node groups up to ${esc(cur)}. Use it to finish an upgrade that stopped part-way.</p></div>`;
+  }
+  if ($("hold").dataset.h !== h) { $("hold").dataset.h = h; $("hold").innerHTML = h; const b = $("startNext"); if (b) b.onclick = () => { finalTarget = $("target").value; $("target").value = next; $("hold").dataset.h = ""; renderValidation(); }; }
+}
+function renderPipeline(){
+  const has = (S.stages||[]).some(s => s.state !== "queued");
+  $("pipePanel").hidden = !has;
+  $("pipe").innerHTML = (S.stages || []).map(s => `<div class="stage s-${s.state}"><b>${esc(s.name)}</b><span class="lab"><span class="dot ${DOT[s.state]}"></span>${esc(LABELS[s.state] || s.state)}</span></div>`).join("");
+  $("status").textContent = ({idle:"idle",running:"running",done:"finished",blocked:"blocked",rejected:"stopped at a gate",failed:"failed",stopped:"stopped"})[S.status] || S.status;
+  $("calls").textContent = S.calls || 0; $("writes").textContent = S.writes || 0;
+  const live = S.status === "running" && (S.steps || []).some(s => s.state === "running");
+  $("stop").hidden = !live;
+}
+function renderGate(){
+  const g = S.gate, key = g ? g.id + "|" + g.error : "";
+  if (key === shownGate) { updateGateButtons(); return; }
+  const keepSec = $("second") ? $("second").value : "", keepConf = $("confirm") ? $("confirm").value : "";
+  shownGate = key;
+  if (!g) { $("gateSlot").innerHTML = ""; return; }
+  $("gateSlot").innerHTML = `<section class="panel gate"><h2>Approval required · ${esc(g.id)}</h2><b>${esc(g.title)}</b><p style="margin:4px 0 0">${esc(g.summary)}</p>
+    <ul>${g.details.map(d => `<li>${esc(d)}</li>`).join("")}</ul>
+    <div class="row">${g.confirm_name ? `<label>Type the cluster name to confirm<input id="confirm" size="22" autocomplete="off" placeholder="${esc(g.confirm_name)}"></label>` : ""}
+    ${g.second_approver ? `<label>Production: second approver (a different person)<input id="second" size="22" autocomplete="off"></label>` : ""}
+    <button id="ap">${esc(g.labels.approve)}</button><button id="rj" class="ghost">${esc(g.labels.reject)}</button></div>
+    <div class="err" id="gerr">${esc(g.error)}</div></section>`;
+  if ($("second")) $("second").value = keepSec; if ($("confirm")) $("confirm").value = keepConf;
+  ["second","confirm"].forEach(id => $(id) && $(id).addEventListener("input", updateGateButtons));
+  $("ap").onclick = () => api("/api/decide", {approve:true, second:$("second")?$("second").value:"", confirm:$("confirm")?$("confirm").value:""});
+  $("rj").onclick = () => api("/api/decide", {approve:false});
+  updateGateButtons();
+}
+function updateGateButtons(){
+  const g = S.gate; if (!g || !$("ap")) return;
+  let ok = true;
+  if (g.confirm_name && ($("confirm").value.trim() !== g.confirm_name)) ok = false;
+  if (g.second_approver) { const s = $("second").value.trim(); if (!s || s.toLowerCase() === (S.user || "").toLowerCase()) ok = false; }
+  $("ap").disabled = !ok;
+}
+function renderOutcome(){
+  const done = ["done","blocked","rejected","failed","stopped"].includes(S.status) && S.summary !== undefined && (S.outcome || "");
+  if (!done) { $("outcome").innerHTML = ""; return; }
+  const cls = S.status === "done" ? "good" : S.status === "failed" || S.status === "blocked" ? "bad" : "warn";
+  const cont = S.continue_to ? `<button id="cont">Continue to ${esc(S.continue_to.next)}</button>` : "";
+  const html = `<div class="banner ${cls}"><span class="msg"><b>${esc(S.outcome)}</b>${S.continue_to ? ` <span class="mut">Final target ${esc(S.continue_to.final)}.</span>` : ""}</span>${cont}</div>`;
+  if ($("outcome").dataset.h !== html) { $("outcome").dataset.h = html; $("outcome").innerHTML = html; const b = $("cont"); if (b) b.onclick = continueNext; }
+}
+function renderSummary(){
+  $("summaryPanel").hidden = !S.summary;
+  if (!S.summary) return;
+  const sm = S.summary;
+  $("facts").innerHTML = `<span><b>${sm.need} of ${sm.total}</b> components need an upgrade</span>` + Object.entries(sm.counts).map(([k, n]) => `<span><span class="pill ${k}">${k}</span> ${n}</span>`).join("")
+    + (sm.first_run ? `<span class="mut">No earlier run to compare Insights against</span>` : `<span><b>${sm.changed.length}</b> Insight(s) changed since the last run</span>`);
+  $("comps").innerHTML = S.components.map(c => `<tr><td>${esc(c.name)}<span class="k">${esc(c.kind)}${c.note ? " · " + esc(c.note) : ""}</span></td><td class="m">${esc(c.current)}</td><td class="m">${esc(c.target)}</td><td>${esc(c.behind)}</td><td><span class="pill ${c.upgrade ? "YES" : "NO"}">${c.upgrade ? "Yes" : "No"}</span></td></tr>`).join("");
+  $("ins").innerHTML = S.insights.length ? S.insights.map(i => `<tr class="${i.highlight ? "hl" : ""}"><td>${esc(i.name)}</td><td><span class="pill ${esc(i.status)}">${esc(i.status)}</span></td><td>${esc(i.reason)}${i.rec ? `<span class="k">${esc(i.rec)}</span>` : ""}</td><td>${i.changed === null ? '<span class="mut">first run</span>' : i.changed ? `<span class="chg">CHANGED: ${esc(i.previous)} to ${esc(i.status)}</span>` : '<span class="mut">no change</span>'}</td></tr>`).join("")
+    : `<tr><td colspan="4" class="mut">EKS returned no Upgrade Insights for this version.</td></tr>`;
+  $("notes").innerHTML = (S.notes || []).map(n => `<p class="note">${esc(n)}</p>`).join("");
+}
+function renderSteps(){
+  const st = S.steps || [];
+  $("stepsPanel").hidden = !st.length;
+  const now = Date.now() / 1000;
+  $("steps").innerHTML = st.map(s => {
+    const t = s.state === "running" ? Math.round(now - s.started) + "s" : s.elapsed ? s.elapsed + "s" : "";
+    return `<tr><td>${esc(s.stage.charAt(0) + s.stage.slice(1).toLowerCase())}</td><td>${esc(s.name)}</td><td class="m">${esc(s.from)}</td><td class="m">${esc(s.to)}</td><td><span class="pill ${s.state}">${esc(s.state)}</span>${s.note ? `<span class="k">${esc(s.note)}</span>` : ""}</td><td class="m">${t}</td></tr>`;
+  }).join("");
+  $("snap").textContent = S.snapshot ? `Configuration snapshot saved: ${S.snapshot.path} (${S.snapshot.addons} add-ons, ${S.snapshot.nodegroups} node groups). It covers EKS settings, not workloads or volumes.` : "";
+  $("postPanel").hidden = !(S.postcheck || []).length;
+  $("post").innerHTML = (S.postcheck || []).map(c => `<tr><td>${esc(c.name)}</td><td><span class="pill ${esc(c.status)}">${esc(c.status)}</span></td><td>${esc(c.detail)}</td></tr>`).join("");
+}
+function renderFeed(){
+  const ev = S.events || [], key = ev.length + filter;
+  if (key === shownEvents) return; shownEvents = key;
+  const stick = $("feed").scrollTop + $("feed").clientHeight >= $("feed").scrollHeight - 30;
+  $("feed").innerHTML = ev.filter(e => filter === "ALL" || e.kind === filter).map(e => `<div class="fr k-${e.kind} ${e.level}"><span class="t">${e.t}</span><span class="kc">${e.kind}</span><span class="msg">${esc(e.msg)}${e.detail ? `<small>${esc(e.detail)}</small>` : ""}</span></div>`).join("");
+  if (stick) $("feed").scrollTop = $("feed").scrollHeight;
+}
+function render(){
+  $("modeTag").textContent = S.config ? (S.config.simulator ? "simulator, nothing real is touched" : "live AWS, your local profiles") : "";
+  renderValidation(); renderPipeline(); renderGate(); renderOutcome(); renderSummary(); renderSteps(); renderFeed();
+}
+
+/* ------------------------------------------------------------ actions */
+async function validate(){
+  const profile = $("profile").value.trim(), cluster = $("cluster").value.trim(), region = $("region").value.trim();
+  store.set("eks.profile", profile); store.set("eks.cluster", cluster); store.set("eks.region", region);
+  finalTarget = null; shownOpts = ""; shownGate = null;
+  await api("/api/validate", {profile, cluster, region});
+}
+function continueNext(){ pendingSelect = S.continue_to.next; finalTarget = S.continue_to.final === S.continue_to.next ? null : S.continue_to.final; validate(); }
+$("validate").onclick = validate;
+$("run").onclick = async () => { const t = $("target").value; const o = opt(); $("outcome").dataset.h = ""; await api("/api/run", {target: t, final_target: o && o.role === "later" ? o.version : finalTarget}); };
+$("target").onchange = () => { if (finalTarget && finalTarget !== $("target").value) finalTarget = null; $("hold").dataset.h = ""; renderValidation(); };
+$("stop").onclick = () => api("/api/stop", {});
+$("profile").addEventListener("input", () => { const p = profiles.find(x => x.name === $("profile").value); if (p && p.region) $("region").value = p.region; });
+document.querySelectorAll(".chip").forEach(b => b.onclick = () => { filter = b.dataset.f; document.querySelectorAll(".chip").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false")); shownEvents = -1; renderFeed(); });
+$("audit").onclick = async () => { const r = await api("/api/audit/verify"); $("audres").innerHTML = r.ok ? '<span class="pill PASS">Audit chain intact</span>' : `<span class="pill FAIL">Audit chain broken at entry ${r.broken_at}</span>`; };
+
+async function loadProfiles(){
+  try {
+    const r = await api("/api/profiles"); profiles = r.profiles || [];
+    $("profiles").innerHTML = profiles.map(p => `<option value="${esc(p.name)}">${esc(p.region || "")}</option>`).join("");
+    if (r.error) $("profNote").innerHTML = `<span class="err">${esc(r.error)}</span>`;
+    else if (!profiles.length) $("profNote").innerHTML = `<span class="err">No AWS profiles found. Create one with <code>aws configure sso</code> or <code>aws configure</code>.</span>`;
+  } catch (e) {}
+  $("profile").value = store.get("eks.profile") || (profiles[0] ? profiles[0].name : "");
+  $("cluster").value = store.get("eks.cluster"); $("region").value = store.get("eks.region") || (profiles.find(p => p.name === $("profile").value) || {}).region || "";
+}
+async function tick(){ try { S = await api("/api/state"); render(); } catch (e) {} setTimeout(tick, 800); }
+loadProfiles().then(tick);
+</script>
+<div class="modal" id="pm" hidden><div class="sheet"><div class="bar"><b>PDF preview</b><span class="mut">The real tool downloads this as a file. Downloads are switched off inside this demo page.</span><button class="ghost sm" id="pmx">Close</button></div><div class="paper" id="pp"></div></div></div>
+<script>
+(function(){const $=id=>document.getElementById(id);const e=s=>String(s==null?"":s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+document.addEventListener("click",async ev=>{const a=ev.target.closest("#pdf");if(!a)return;ev.preventDefault();
+ const S=await (await fetch("/api/state")).json();
+ $("pp").innerHTML=`<h4>EKS upgrade report</h4><div>Cluster ${e(S.validation.cluster.name)} · ${e(S.summary.from)} to ${e(S.summary.to)} · profile ${e(S.p||"")} · generated by ${e(S.user)}</div>
+ <h5>Summary</h5><div>${S.summary.need} of ${S.summary.total} components need an upgrade. Insights: ${Object.entries(S.summary.counts).map(([k,n])=>n+" "+k.toLowerCase()).join(", ")}.</div>
+ <h5>Components</h5><div class="t"><table><tr><th>Component</th><th>Current</th><th>Target</th><th>Behind</th><th>Upgrade needed</th></tr>${S.components.map(c=>`<tr><td>${e(c.name)}</td><td>${e(c.current)}</td><td>${e(c.target)}</td><td>${e(c.behind)}</td><td>${c.upgrade?"Yes":"No"}</td></tr>`).join("")}</table></div>
+ <h5>EKS Upgrade Insights</h5><div class="t"><table><tr><th>Insight</th><th>Status</th><th>Finding</th></tr>${S.insights.map(i=>`<tr><td>${e(i.name)}</td><td><b>${e(i.status)}</b></td><td>${e(i.reason)}</td></tr>`).join("")}</table></div>
+ <h5>Rollback</h5><div>The control plane cannot be rolled back once upgraded. Add-ons can be set back to their earlier version. Node groups can be rolled to an earlier AMI release. The report lists the exact steps for where a run stopped.</div>`;
+ $("pm").hidden=false;});
+$("pmx").onclick=()=>$("pm").hidden=true;})();</script>

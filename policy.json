@@ -1,0 +1,11 @@
+{
+  "allowed_account_ids": [],
+  "allowed_profiles": [],
+  "default_region": "ap-south-1",
+  "require_human_identity": true,
+  "prod_name_regex": "prod",
+  "prod_requires_second_approver": true,
+  "addon_order": ["vpc-cni", "coredns", "kube-proxy"],
+  "poll_seconds": 30,
+  "timeouts_seconds": {"control_plane": 3600, "addon": 1200, "nodegroup": 3600}
+}
